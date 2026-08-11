@@ -11,7 +11,7 @@ bool isdeviceOnBus2(uint8_t addr) {
   return Wire1.endTransmission() == 0;
 }
 
-// Pings each ADS7128's address and (re)initializes it if it has just
+// Pings each ADC's address and (re)initializes it if it has just
 // appeared on the bus, so a device that's unplugged/replugged recovers
 // without a reset. Only ever called from sensorTask.
 void updateDeviceStatus() {
@@ -65,10 +65,25 @@ void updateDeviceStatus() {
   }
 }
 
+// Returns the sensor-side voltage for a point, hiding the difference between
+// the ADS7128 boards (12-bit, volts straight from the driver) and board E's
+// ADS7830 (8-bit counts against a 2.5V internal reference, behind a /2 input
+// divider). Both paths hand back a 0-5V figure for doMath().
+float readPointVoltage(const SensorPoint &point, int channel) {
+  if (point.ads7830 != nullptr) {
+    int16_t counts = point.ads7830->readADCsingle(channel);
+    if (counts < 0) {
+      return 0; // read failed; treat as 0V, updateDeviceStatus() clears ready
+    }
+    return (counts / ADS7830_COUNTS) * ADS7830_VREF * ADS7830_INPUT_DIVIDER;
+  }
+  return point.ads->analogReadVoltage(channel, ADS_VREF);
+}
+
 float medianValueFilter(const SensorPoint &point, int channel, int numSamples) {
   float samples[numSamples];
   for (int i = 0; i < numSamples; i++) {
-    samples[i] = point.ads->analogReadVoltage(channel, ADS_VREF);
+    samples[i] = readPointVoltage(point, channel);
     delay(10); // small delay between samples
   }
   // Sort the samples to find the median

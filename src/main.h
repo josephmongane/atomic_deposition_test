@@ -4,6 +4,7 @@
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <Adafruit_ADS7128.h>
+#include <Adafruit_ADS7830.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -34,13 +35,22 @@
 #define ADS2_ADDR 0x11
 #define ADS3_ADDR 0x17
 #define ADS4_ADDR 0x12
-#define ADS5_ADDR 0x10
+#define ADS5_ADDR 0x48 // Board E is an ADS7830 (default address), not an ADS7128
 #define ADS6_ADDR 0x11
 #define ADS7_ADDR 0x17
 
 // Set this to your AVDD voltage (3.3 or 5.0)
 #define ADS_VREF 5.0
 #define FILTER_SAMPLE_COUNT 5 // Number of samples for median filtering
+
+// Board E (ADS7830) specifics: 8-bit conversions referenced to the chip's
+// internal 2.5V reference, and its inputs sit behind a divide-by-2 network so
+// a 0-5V sensor swing arrives at the pin as 0-2.5V. Reads are scaled back up
+// by ADS7830_INPUT_DIVIDER so doMath() sees the same 0-5V range as every
+// other board.
+#define ADS7830_VREF 2.5
+#define ADS7830_COUNTS 256.0
+#define ADS7830_INPUT_DIVIDER 2.0
 
 #define HEARTBEAT_LED_PIN 17
 #define RELAY_PIN 14
@@ -51,12 +61,15 @@
 // Sensor tag naming convention from Sensor_layout/Deposition Build up Sensors.xlsx:
 // FZ#/TZ#/PZ# = Flow/Temperature/Pressure at Zone # (1-9 inlet, 10-18 outlet,
 // zone N+9 is the outlet for the same line as inlet zone N). DS0 = tank TDS sensor.
+// Exactly one of ads / ads7830 is set; the other stays null. Points on
+// ADS7128 boards leave ads7830 off the initializer entirely (it zero-inits).
 struct SensorPoint {
   Adafruit_ADS7128 *ads;
   bool *ready;
   uint8_t channel;
   const char *tag;
   int type; // 0 = flow, 1 = temperature, 2 = pressure, 3 = TDS
+  Adafruit_ADS7830 *ads7830;
 };
 
 // ===== Globals (defined in globals.cpp) =====
@@ -65,7 +78,7 @@ extern Adafruit_ADS7128 ads1; // Board A, Wire
 extern Adafruit_ADS7128 ads2; // Board B, Wire
 extern Adafruit_ADS7128 ads3; // Board D, Wire
 extern Adafruit_ADS7128 ads4; // Board C, Wire
-extern Adafruit_ADS7128 ads5; // Board E, Wire1
+extern Adafruit_ADS7830 ads5; // Board E, Wire1 (ADS7830 replacement)
 extern Adafruit_ADS7128 ads6; // Board F, Wire1
 extern Adafruit_ADS7128 ads7; // Board G, Wire1
 
@@ -106,6 +119,7 @@ extern bool cachedTankReady;
 bool isDeviceOnBus(uint8_t addr);
 bool isdeviceOnBus2(uint8_t addr);
 void updateDeviceStatus();
+float readPointVoltage(const SensorPoint &point, int channel);
 float medianValueFilter(const SensorPoint &point, int channel, int numSamples = FILTER_SAMPLE_COUNT);
 float doMath(const SensorPoint &point, float value);
 void sensorTask(void *pvParameters);
