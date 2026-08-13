@@ -98,10 +98,11 @@ void publishAllLines() {
 
 void setup() {
   pinMode(HEARTBEAT_LED_PIN, OUTPUT);
-  pinMode(RELAY_PIN, OUTPUT);
-
   digitalWrite(HEARTBEAT_LED_PIN, LOW);
-  digitalWrite(RELAY_PIN, LOW);
+
+  // Before anything else that can block: every heater relay opens at boot and
+  // stays open until the interlock has real temperatures to judge.
+  setupHeaters();
 
   Wire.begin(Wire_I2C_SDA, Wire_I2C_SCL);
   Wire1.begin(Wire1_I2C_SDA, Wire1_I2C_SCL);
@@ -117,7 +118,9 @@ void setup() {
 
 void loop() {
   updateHeartbeatLed();
-  digitalWrite(RELAY_PIN, HIGH); // Turn on the relay
+  // Runs unconditionally, ahead of the network work below, so a WiFi or MQTT
+  // stall can never delay an over-temp cutoff.
+  updateHeaterInterlock();
 
   ensureWiFiConnected();
   if (WiFi.status() == WL_CONNECTED) {
@@ -132,6 +135,5 @@ void loop() {
       }
     }
   }
-
   delay(50);
 }

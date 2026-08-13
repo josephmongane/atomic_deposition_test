@@ -95,11 +95,11 @@ float doMath(const SensorPoint &point, float value) {
   //  conversion factors for different sensor types; adjust as needed
   switch (point.type) {
     case 0: // flow
-      return ((3.347 * value) - 1.145); // example conversion factor for flow
+      return ((3.347 * value) - 1.145); // conversion factor for flow
     case 1: // temperature
-      return (value * 60) + 2; // example conversion for TMP36
+      return (value * 60) + 2; // conversion factor for temperature 
     case 2: // pressure
-      return (value * 25) - 12.5; // example conversion factor for pressure
+      return (value * 25) - 12.5; //  conversion factor for pressure
     case 3: { // TDS
       float temperature = 25.0; // Placeholder for actual temperature reading
       // temperature compensation formula: fFinalResult(25^C) = fFinalResult(current)/(1.0+0.02*(fTP-25.0));

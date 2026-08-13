@@ -1,3 +1,4 @@
+
 #include <Arduino.h>
 #include <Wire.h>
 #include <WiFi.h>
@@ -53,8 +54,28 @@
 #define ADS7830_INPUT_DIVIDER 2.0
 
 #define HEARTBEAT_LED_PIN 17
-#define RELAY_PIN 14
 #define HEARTBEAT_BLINK_INTERVAL_MS 500
+
+#define TEMP_MIN_F 0.0
+#define TEMP_MAX_F 150.0
+
+// ===== Heater interlock =====
+// One relay per heater block, per the Block column of
+// Sensor_layout/Deposition Build up Sensors.xlsx. Driving a pin LOW opens its
+// relay and kills that block's heater. Each block is gated by a single outlet
+// temperature; the group table lives in heaters.cpp.
+#define HEATER_CUSTOM_PIN 14       // Lines 1-6, gated off line 1
+#define HEATER_KRAKEN_PIN 27       // Line 7
+#define HEATER_CONVENTIONAL_PIN 26 // Line 8
+#define HEATER_SUNDRAKE_PIN 25     // Line 9
+
+#define HEATER_ON HIGH
+#define HEATER_OFF LOW
+
+// After an over-temp trip the block must cool this far below TEMP_MAX_F before
+// the relay re-closes. Without it a temperature parked on the limit chatters
+// the relay every sample.
+#define TEMP_HYSTERESIS_F 5.0
 
 // ===== Types =====
 
@@ -123,6 +144,10 @@ float readPointVoltage(const SensorPoint &point, int channel);
 float medianValueFilter(const SensorPoint &point, int channel, int numSamples = FILTER_SAMPLE_COUNT);
 float doMath(const SensorPoint &point, float value);
 void sensorTask(void *pvParameters);
+
+// heaters.cpp
+void setupHeaters();
+void updateHeaterInterlock();
 
 // main.cpp
 void updateHeartbeatLed();
