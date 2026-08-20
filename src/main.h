@@ -56,15 +56,47 @@
 #define HEARTBEAT_LED_PIN 17
 #define HEARTBEAT_BLINK_INTERVAL_MS 500
 
+// ===== Temperature calibration =====
+//
+// UNVERIFIED ASSUMPTION: the temperature sensors are TMP36s. Nothing here has
+// been checked against a reference thermometer. Confirm the part before
+// trusting the interlock as a safety device -- see DATA_CONTRACT.md.
+//
+// A TMP36 outputs 0.5 V at 0 degC and 10 mV per degC:
+//
+//     degC = (V - 0.5) / 0.01
+//     degF = 1.8 * degC + 32 = 180 * V - 58
+//
+// The previous constants were `V * 60 + 2`, which under the same assumption is
+// `0.6 * degC + 32`. That +32 is the Fahrenheit offset exactly, so Fahrenheit
+// was the intent -- consistent with TEMP_MIN_F / TEMP_MAX_F -- and only the
+// slope was wrong, by a factor of three. The consequences were not cosmetic:
+// a block at 25 degC reported 47, and the 150 limit was not reached until
+// about 197 degC, so the over-temperature cutoff would not have opened a relay
+// anywhere near the temperature it names. It also put the reading permanently
+// above TEMP_MIN_F (the +2 offset floors it at 2), so a sensor shorted to
+// ground read as merely cold and left the heater PERMITTED.
+#define TMP36_V_AT_0C 0.5
+#define TMP36_V_PER_DEGC 0.01
+#define TEMP_DEGF_PER_VOLT (1.8 / TMP36_V_PER_DEGC)
+#define TEMP_DEGF_AT_0V (32.0 - 1.8 * (TMP36_V_AT_0C / TMP36_V_PER_DEGC))
+
+// Stamped into every published message so a stored row records which constants
+// produced it. Bump this whenever anything above changes, or whenever a board's
+// conversion path changes -- readings cannot be re-interpreted later otherwise.
+#define CALIBRATION_VERSION "2026-08-20-tmp36-degf"
+
+// Below this a reading is a fault, not a cold line: a TMP36 shorted to ground
+// reads -58 degF and an unpowered one reads the same, while the coldest this
+// rig can plausibly sit is room temperature.
 #define TEMP_MIN_F 0.0
 #define TEMP_MAX_F 150.0
 
 // ===== Heater interlock =====
 // One relay per heater block, per the Block column of
 // Sensor_layout/Deposition Build up Sensors.xlsx. Driving a pin LOW opens its
-// relay and kills that block's heater. Each block is gated by a single outlet
-// temperature; the group table lives in heaters.cpp.
-#define HEATER_CUSTOM_PIN 14       // Lines 1-6, gated off line 1
+// relay and kills that block's heater. The group table lives in heaters.cpp.
+#define HEATER_CUSTOM_PIN 14       // Lines 1-6
 #define HEATER_KRAKEN_PIN 27       // Line 7
 #define HEATER_CONVENTIONAL_PIN 26 // Line 8
 #define HEATER_SUNDRAKE_PIN 25     // Line 9
@@ -148,6 +180,12 @@ void sensorTask(void *pvParameters);
 // heaters.cpp
 void setupHeaters();
 void updateHeaterInterlock();
+// Both are published with every line message: which of the four physical
+// blocks a line belongs to, and whether that block's heater is currently
+// permitted. The block mapping exists nowhere on the wire otherwise -- only in
+// the layout spreadsheet -- so a stored reading cannot be grouped without it.
+bool heaterOnForLine(int lineIndex);
+const char *blockNameForLine(int lineIndex);
 
 // main.cpp
 void updateHeartbeatLed();
