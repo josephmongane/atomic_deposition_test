@@ -4,3 +4,6 @@
 .vscode/launch.json
 .vscode/ipch
 src/secrets.h
+
+# macOS Finder metadata
+.DS_Store

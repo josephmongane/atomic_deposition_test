@@ -38,6 +38,18 @@ void ensureMqttConnected() {
   mqttClient.connect(MQTT_CLIENT_ID, MQTT_USERNAME, MQTT_PASSWORD);
 }
 
+// serializeJson() truncates silently when the buffer is too small, and a
+// truncated document is invalid JSON: a subscriber drops it before any handler
+// runs, which looks exactly like a broken subscriber rather than a payload that
+// outgrew its buffer. Publishing nothing leaves an honest gap instead.
+static void publishJson(const char *topic, const JsonDocument &doc, char *buffer, size_t size) {
+  if (measureJson(doc) + 1 > size) {
+    return;
+  }
+  size_t len = serializeJson(doc, buffer, size);
+  mqttClient.publish(topic, buffer, len);
+}
+
 void publishLine(int lineIndex) {
   JsonDocument doc;
   doc["line"] = lineIndex + 1;
@@ -56,13 +68,24 @@ void publishLine(int lineIndex) {
     xSemaphoreGive(sensorDataMutex);
   }
   doc["all_ready"] = lineReady;
+  // Which of the four physical blocks this line sits in, and whether that
+  // block's heater is currently permitted. Neither is derivable from the
+  // readings: the block mapping lives only in the layout spreadsheet, and an
+  // interlock trip changes the coolant conditions the whole experiment is
+  // measuring. Without them a multi-week trend shows a step change with
+  // nothing to attribute it to.
+  doc["block"] = blockNameForLine(lineIndex);
+  doc["heater_on"] = heaterOnForLine(lineIndex);
+  // Which constants produced these numbers. The rig publishes converted values
+  // and the conversion has been wrong before, so a row that cannot name its
+  // calibration cannot be re-interpreted after the next correction.
+  doc["cal"] = CALIBRATION_VERSION;
 
   char topic[32];
   snprintf(topic, sizeof(topic), "%sline%d", MQTT_TOPIC_PREFIX, lineIndex + 1);
 
-  char payload[256];
-  size_t len = serializeJson(doc, payload, sizeof(payload));
-  mqttClient.publish(topic, payload, len);
+  char payload[384];
+  publishJson(topic, doc, payload, sizeof(payload));
 }
 
 void publishTank() {
@@ -80,13 +103,13 @@ void publishTank() {
     doc[tankPoint.tag] = nullptr;
   }
   doc["all_ready"] = ready;
+  doc["cal"] = CALIBRATION_VERSION;
 
   char topic[32];
   snprintf(topic, sizeof(topic), "%stank", MQTT_TOPIC_PREFIX);
 
-  char payload[128];
-  size_t len = serializeJson(doc, payload, sizeof(payload));
-  mqttClient.publish(topic, payload, len);
+  char payload[192];
+  publishJson(topic, doc, payload, sizeof(payload));
 }
 
 void publishAllLines() {

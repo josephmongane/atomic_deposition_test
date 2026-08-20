@@ -73,7 +73,11 @@ float readPointVoltage(const SensorPoint &point, int channel) {
   if (point.ads7830 != nullptr) {
     int16_t counts = point.ads7830->readADCsingle(channel);
     if (counts < 0) {
-      return 0; // read failed; treat as 0V, updateDeviceStatus() clears ready
+      // NAN, not 0: a failed read is the absence of a measurement, and 0 V is
+      // a measurement. Returning 0 published -1.145 L/min and -58 degF as
+      // though the rig had reported them, and left the reading looking valid
+      // to the interlock until updateDeviceStatus() next cleared ready.
+      return NAN;
     }
     return (counts / ADS7830_COUNTS) * ADS7830_VREF * ADS7830_INPUT_DIVIDER;
   }
@@ -84,6 +88,12 @@ float medianValueFilter(const SensorPoint &point, int channel, int numSamples) {
   float samples[numSamples];
   for (int i = 0; i < numSamples; i++) {
     samples[i] = readPointVoltage(point, channel);
+    if (isnan(samples[i])) {
+      // Propagate the fault rather than sorting around it. Every comparison
+      // against NAN is false, which breaks the ordering std::sort requires and
+      // makes the result of sorting a NAN-bearing array undefined.
+      return NAN;
+    }
     delay(10); // small delay between samples
   }
   // Sort the samples to find the median
@@ -96,8 +106,8 @@ float doMath(const SensorPoint &point, float value) {
   switch (point.type) {
     case 0: // flow
       return ((3.347 * value) - 1.145); // conversion factor for flow
-    case 1: // temperature
-      return (value * 60) + 2; // conversion factor for temperature 
+    case 1: // temperature -> degF, on the TMP36 assumption in main.h
+      return (value * TEMP_DEGF_PER_VOLT) + TEMP_DEGF_AT_0V;
     case 2: // pressure
       return (value * 25) - 12.5; //  conversion factor for pressure
     case 3: { // TDS
@@ -122,20 +132,40 @@ void sensorTask(void *pvParameters) {
   for (;;) {
     updateDeviceStatus();
 
+    // NAN rather than left uninitialized: the whole array is memcpy'd into the
+    // cache below, so an unread point used to copy stack garbage across, and
+    // any reader that forgot to check the ready flag would get a plausible
+    // number instead of an obvious one.
     float localLineValue[9][6];
     bool localLineReady[9][6];
     for (int lineIndex = 0; lineIndex < 9; lineIndex++) {
       for (int i = 0; i < 6; i++) {
+        localLineValue[lineIndex][i] = NAN;
         SensorPoint &point = linePoints[lineIndex][i];
         localLineReady[lineIndex][i] = *point.ready;
         if (localLineReady[lineIndex][i]) {
-          localLineValue[lineIndex][i] = doMath(point, medianValueFilter(point, point.channel));
+          float volts = medianValueFilter(point, point.channel);
+          if (isnan(volts)) {
+            // The board answered on the bus but the conversion failed. That is
+            // no reading, not a zero one.
+            localLineReady[lineIndex][i] = false;
+          } else {
+            localLineValue[lineIndex][i] = doMath(point, volts);
+          }
         }
       }
     }
 
     bool localTankReady = *tankPoint.ready;
-    float localTankValue = localTankReady ? doMath(tankPoint, medianValueFilter(tankPoint, tankPoint.channel)) : 0;
+    float localTankValue = NAN;
+    if (localTankReady) {
+      float volts = medianValueFilter(tankPoint, tankPoint.channel);
+      if (isnan(volts)) {
+        localTankReady = false;
+      } else {
+        localTankValue = doMath(tankPoint, volts);
+      }
+    }
 
     if (xSemaphoreTake(sensorDataMutex, portMAX_DELAY) == pdTRUE) {
       memcpy(cachedLineValue, localLineValue, sizeof(cachedLineValue));
